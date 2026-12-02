@@ -1,0 +1,68 @@
+{
+  "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
+  "title": "Beach Volley",
+  "description": "Play one-on-one beach volleyball against the CPU: run, jump and bump the ball over the net with real bouncing physics. Free in your browser.",
+  "about": "Beach Volley takes you to a sunny beach with turquoise water, a palm tree and a net planted in the warm sand. It is a one-on-one match against a CPU opponent, seen from the side, and the ball moves with real physics: it arcs, spins and bounces off raised arms, the net tape and the edges of the court.\n\nYou only need to run left and right and jump. The ball rebounds from your hands depending on where it hits you and how you are moving, so stepping behind the ball pushes it forward over the net, while meeting it underneath sends it high in the air. You may touch the ball up to three times before it has to cross the net, and if it lands in the sand on your side, the point goes to your opponent.\n\nEvery rally scores a point, and the winner of the point serves next. Play to 7, 11 or 15, winning by two, against an easy, normal or hard opponent.",
+  "howToPlay": "Use the left and right buttons to run and the jump button to leap. Bounce the ball over the net with your hands and keep it from touching the sand on your side. You can touch it up to three times per side. First to the target score, winning by two, takes the match.",
+  "controls": [
+    {
+      "input": "◀ ▶ buttons",
+      "action": "Run left and right"
+    },
+    {
+      "input": "▲ button",
+      "action": "Jump"
+    },
+    {
+      "input": "Arrow keys / A D",
+      "action": "Move with the keyboard"
+    },
+    {
+      "input": "Up / W / Space",
+      "action": "Jump"
+    },
+    {
+      "input": "Esc / P",
+      "action": "Pause"
+    }
+  ],
+  "tips": [
+    "Stand slightly behind the ball to send it towards the net.",
+    "Jumping late hits the ball harder and flatter.",
+    "Use your extra touches to set the ball up when you are out of position.",
+    "Aim for the back of the court, far from the opponent."
+  ],
+  "faq": [
+    {
+      "question": "Is Beach Volley free to play?",
+      "answer": "Yes. Beach Volley is free and runs in your browser, with no download or account."
+    },
+    {
+      "question": "How many times can I touch the ball?",
+      "answer": "Up to three times in a row on your side. A fourth touch gives the point to your opponent."
+    },
+    {
+      "question": "How does scoring work?",
+      "answer": "Every rally scores a point, the winner of the point serves, and you must win by at least two points."
+    }
+  ],
+  "category": "Sports",
+  "tags": [
+    "volleyball",
+    "beach",
+    "sports",
+    "physics",
+    "vs cpu"
+  ],
+  "author": "PewPlay",
+  "playMode": "SinglePlayer",
+  "orientation": "landscape",
+  "cover": "cover.jpg",
+  "screenshots": [
+    "screenshots/1.jpg",
+    "screenshots/2.jpg",
+    "screenshots/3.jpg"
+  ],
+  "added": "2026-12-01",
+  "draft": false
+}

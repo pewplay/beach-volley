@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Beach Volley</title>
+  <link rel="stylesheet" href="style.css">
+  <style>:root { --bg: #7ac8f0; --accent: #f2b632; }</style>
+</head>
+<body>
+  <main id="game-container">
+    <canvas id="game" aria-label="Beach Volley game area"></canvas>
+
+    <div class="topbar">
+      <button id="pause-btn" class="icon-btn" type="button" aria-label="Pause"></button>
+      <button id="mute-btn" class="icon-btn" type="button" aria-label="Mute"></button>
+    </div>
+
+    <!-- Menu / pausa / fine partita -->
+    <div id="overlay" class="overlay">
+      <div class="overlay-content">
+        <h1 id="overlay-title"></h1>
+        <p id="overlay-text"></p>
+        <div id="overlay-choices"></div>
+        <div id="overlay-buttons"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Percorsi SEMPRE relativi: il gioco viene pubblicato in /<nome-repo>/play/ -->
+  <script>window.PP_INFO = {"howToPlay": "Use the left and right buttons to run and the jump button to leap. Bounce the ball over the net with your hands and keep it from touching the sand on your side. You can touch it up to three times per side. First to the target score, winning by two, takes the match.", "controls": [{"input": "◀ ▶ buttons", "action": "Run left and right"}, {"input": "▲ button", "action": "Jump"}, {"input": "Arrow keys / A D", "action": "Move with the keyboard"}, {"input": "Up / W / Space", "action": "Jump"}, {"input": "Esc / P", "action": "Pause"}], "tips": ["Stand slightly behind the ball to send it towards the net.", "Jumping late hits the ball harder and flatter.", "Use your extra touches to set the ball up when you are out of position.", "Aim for the back of the court, far from the opponent."]};</script>
+  <script src="kit.js"></script>
+  <script src="art.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
