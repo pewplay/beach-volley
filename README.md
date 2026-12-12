@@ -2,19 +2,27 @@
 
 ▶ **[Play Beach Volley on PewPlay](https://www.pewplay.com/beach-volley/)** — free, in your browser, no download.
 
-Play one-on-one beach volleyball against the CPU: run, jump and bump the ball over the net with real bouncing physics. Free in your browser.
+One-on-one beach volleyball: run, jump and bump the ball over the net against the CPU, a friend on the same device or a rival online.
 
 ## How to play
 
-Use the left and right buttons to run and the jump button to leap. Bounce the ball over the net with your hands and keep it from touching the sand on your side. You can touch it up to three times per side. First to the target score, winning by two, takes the match.
+Run left and right and jump to bounce the ball over the net with your hands. Keep it from touching the sand on your side and use at most three touches before it crosses. Every rally scores a point and the winner serves. First to 11, winning by two, takes the match.
 
 | Input | Action |
 |---|---|
 | ◀ ▶ buttons | Run left and right |
 | ▲ button | Jump |
-| Arrow keys / A D | Move with the keyboard |
-| Up / W / Space | Jump |
+| Arrow keys / A D | Run (one player) |
+| Up / W / Space | Jump (one player) |
+| A D + W | Left player in 2 players mode |
+| ← → + ↑ | Right player in 2 players mode |
 | Esc / P | Pause |
+
+## Modes
+
+- **vs Computer** — Easy, Normal or Hard.
+- **2 players** — one device, one side of the court each.
+- **Online** — match with a code, join with a code or quick match (PewPlay multiplayer module, no chat).
 
 ## Run it locally
 
@@ -24,7 +32,3 @@ No build step: open `index.html` in a browser, or serve the folder with any stat
 
 Made by [PewPlay](https://www.pewplay.com). Code under [MIT](LICENSE), artwork, sounds and texts under [CC BY 4.0](LICENSE-ASSETS).
 You can reuse it, also commercially, as long as you credit PewPlay: see [CREDITS.md](CREDITS.md).
-
-## Notes
-
-Play one-on-one beach volleyball against the CPU: run, jump and bump the ball over the net with real bouncing physics. Free in your browser.
