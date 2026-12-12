@@ -542,45 +542,94 @@
   }
 
   // ── view ──────────────────────────────────────────
+  // margini dal bordo dello schermo: campo (rete, giocatori, riga della sabbia) ad almeno 16 px dai lati e
+  // dal fondo; pulsanti a schermo a 24 px dai lati e 26 dal fondo, 14 px tra pulsanti e campo; punteggio
+  // in alto a 24 px dai lati e 16 dall'alto (lontano dagli angoli arrotondati). In più la zona sicura.
+  const EDGE = 16, CTRL_SIDE = 24, CTRL_BOTTOM = 26, GAP = 14, HEAD_X = 24, HEAD_Y = 16, BTN_W = 96;
+  const FIELD_H = GROUND + 12;      // il campo finisce con la riga e le ombre sulla sabbia (sotto solo sabbia)
+  let SAFE = { t: 0, r: 0, b: 0, l: 0 };
+  function readSafe() {
+    const d = document.createElement('div');
+    d.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+    document.body.appendChild(d);
+    const cs = getComputedStyle(d);
+    SAFE = { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 };
+    d.remove();
+  }
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = window.innerWidth; H = window.innerHeight;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    readSafe();
   }
+  let hudBox = null;
+  // punteggio in alto: nella riga dei pulsanti pausa/audio se c'è posto, altrimenti sotto di loro
+  function planHud() {
+    const S = SAFE, x = S.l + HEAD_X;
+    const inRow = W - S.l - S.r - HEAD_X * 2 - BTN_W - 12;
+    ctx.font = '700 12px system-ui, sans-serif';
+    const subW = Math.max(ctx.measureText('First to ' + TARGET + ', win by 2').width, ctx.measureText('Ping 999 ms · direct').width) + 30;
+    if (inRow >= 210) {
+      const w = Math.min(250, inRow), y = S.t + HEAD_Y;
+      if (inRow >= w + 8 + subW) return { x, y, w, h: 44, sx: x + w + 8, sy: y + 11, sw: subW, bottom: y + 44 };
+      return { x, y, w, h: 44, sx: x + (w - subW) / 2, sy: y + 48, sw: subW, bottom: y + 70 };
+    }
+    const w = Math.min(250, W - S.l - S.r - HEAD_X * 2), y = S.t + HEAD_Y + 44 + 8;
+    return { x, y, w, h: 44, sx: x + (w - subW) / 2, sy: y + 48, sw: subW, bottom: y + 70 };
+  }
+  // prova le disposizioni possibili dei pulsanti (sotto il campo o ai lati) e tiene quella col campo più grande
   function layout() {
-    const portrait = H > W;
+    const S = SAFE, portrait = H > W;
     const touch = showTouch && state !== 'menu';
     const duo = mode === 'duo';
-    let bs = 0;
-    const stack = touch && duo && W < 560;   // 2 giocatori su schermo stretto: salto sopra le frecce
-    if (touch) bs = Math.round(duo ? (stack ? clamp((W - 52) / 4, 44, 76) : clamp((W - 64) / 6, 44, 76)) : clamp(Math.min(W, H) * 0.17, 52, 86));
-    const top = 62;
-    const bottom = touch ? (stack ? 2 * bs + 32 : bs + 24) : 12;
-    // la riga del campo (sabbia) deve stare sopra i pulsanti; sotto si vede solo sabbia
-    const k = Math.min((W - 16) / WW, (H - top - bottom) / GROUND, (H - top - 8) / WH);
-    const ox = (W - WW * k) / 2;
-    let oy;
-    if (portrait) oy = top + Math.max(0, (H - top - bottom - GROUND * k) * 0.45);
-    else oy = top + Math.max(0, (H - top - bottom - GROUND * k) / 2);
-    view.k = k; view.ox = ox; view.oy = oy;
-    // pulsanti touch
-    buttons = [];
-    if (touch) {
-      const y = H - bs - 14 - (portrait ? Math.max(0, (H - (oy + GROUND * k) - (stack ? 2 * bs + 8 : bs) - 28) * 0.35) : 0);
-      const g = 8;
-      if (stack) {
-        const y2 = y - bs - g, gw = 2 * bs + g;
-        for (const [pl, x0] of [[0, 12], [1, W - 12 - gw]]) {
-          buttons.push({ pl, k: 'j', x: x0, y: y2, w: gw, h: bs }, { pl, k: 'l', x: x0, y, w: bs, h: bs }, { pl, k: 'r', x: x0 + bs + g, y, w: bs, h: bs });
-        }
-      } else if (duo) {
-        buttons.push({ pl: 0, k: 'l', x: 12, y, w: bs, h: bs }, { pl: 0, k: 'r', x: 12 + bs + g, y, w: bs, h: bs }, { pl: 0, k: 'j', x: 12 + 2 * (bs + g), y, w: bs, h: bs });
-        buttons.push({ pl: 1, k: 'l', x: W - 12 - 3 * bs - 2 * g, y, w: bs, h: bs }, { pl: 1, k: 'r', x: W - 12 - 2 * bs - g, y, w: bs, h: bs }, { pl: 1, k: 'j', x: W - 12 - bs, y, w: bs, h: bs });
-      } else {
-        const pl = mySide();
-        buttons.push({ pl, k: 'l', x: 14, y, w: bs, h: bs }, { pl, k: 'r', x: 14 + bs + 12, y, w: bs, h: bs }, { pl, k: 'j', x: W - 14 - bs * 1.25, y, w: bs * 1.25, h: bs });
-      }
+    hudBox = planHud();
+    const top = hudBox.bottom + 8, L = S.l + EDGE, R = W - S.r - EDGE, B = H - S.b - EDGE;
+    const cL = S.l + CTRL_SIDE, cR = W - S.r - CTRL_SIDE, cB = H - S.b - CTRL_BOTTOM;
+    const cands = [];
+    const fit = (x0, y0, x1, y1) => Math.min((x1 - x0) / WW, (y1 - y0) / FIELD_H);
+    const g = 8;
+    if (!touch) cands.push({ area: [L, top, R, B], btns: [] });
+    else if (!duo) {
+      const pl = mySide();
+      // sotto: ◀ ▶ a sinistra, salto a destra
+      let bs = Math.round(clamp(Math.min(W, H) * 0.17, 56, 86)), y = cB - bs;
+      cands.push({ bs, area: [L, top, R, y - GAP], btns: [{ pl, k: 'l', x: cL, y, w: bs, h: bs }, { pl, k: 'r', x: cL + bs + g, y, w: bs, h: bs }, { pl, k: 'j', x: cR - bs * 1.25, y, w: bs * 1.25, h: bs }] });
+      // ai lati del campo (in orizzontale): ◀ ▶ in basso a sinistra, salto in basso a destra
+      bs = Math.round(clamp(H * 0.17, 56, 80)); y = cB - bs;
+      cands.push({ bs, area: [cL + 2 * bs + g + GAP, top, cR - bs * 1.25 - GAP, B], btns: [{ pl, k: 'l', x: cL, y, w: bs, h: bs }, { pl, k: 'r', x: cL + bs + g, y, w: bs, h: bs }, { pl, k: 'j', x: cR - bs * 1.25, y, w: bs * 1.25, h: bs }] });
+    } else {
+      // due giocatori: Blue (P1) a sinistra, Red (P2) a destra, mai uno sopra e uno sotto
+      const row = (bs, y) => [0, 1].flatMap(pl => {
+        const x0 = pl ? cR - 3 * bs - 2 * g : cL;
+        return [{ pl, k: 'l', x: x0, y, w: bs, h: bs }, { pl, k: 'r', x: x0 + bs + g, y, w: bs, h: bs }, { pl, k: 'j', x: x0 + 2 * (bs + g), y, w: bs, h: bs }];
+      });
+      // salto sopra le frecce (gruppo più stretto)
+      const stack = bs => [0, 1].flatMap(pl => {
+        const gw = 2 * bs + g, x0 = pl ? cR - gw : cL, y = cB - bs, y2 = y - bs - g;
+        return [{ pl, k: 'j', x: x0, y: y2, w: gw, h: bs }, { pl, k: 'l', x: x0, y, w: bs, h: bs }, { pl, k: 'r', x: x0 + bs + g, y, w: bs, h: bs }];
+      });
+      // tutti sotto, in una riga
+      let bs = Math.floor(Math.min(76, (cR - cL - 20 - 4 * g) / 6));
+      if (bs >= 44) cands.push({ bs, area: [L, top, R, cB - bs - GAP], btns: row(bs, cB - bs) });
+      // tutti sotto, salto sopra le frecce
+      bs = Math.floor(Math.min(76, (cR - cL - 20 - 2 * g) / 4));
+      if (bs >= 44) cands.push({ bs, area: [L, top, R, cB - 2 * bs - g - GAP], btns: stack(bs) });
+      // ai due lati del campo (in orizzontale), salto sopra le frecce
+      bs = Math.round(clamp(H * 0.16, 48, 72));
+      cands.push({ bs, area: [cL + 2 * bs + g + GAP, top, cR - 2 * bs - g - GAP, B], btns: stack(bs) });
     }
+    let best = null, bk = 0;
+    for (const c of cands) {
+      const k = fit(...c.area);
+      if (!best || k > bk * 1.01 || (k > bk * 0.99 && (c.bs || 0) > (best.bs || 0))) { best = c; bk = k; }
+    }
+    const [x0, y0, x1, y1] = best.area, k = Math.max(0.05, bk);
+    view.k = k;
+    view.ox = x0 + (x1 - x0 - WW * k) / 2;
+    // in verticale il campo sta più vicino ai pulsanti (sopra resta cielo)
+    view.oy = y0 + Math.max(0, (y1 - y0 - FIELD_H * k) * (portrait && touch ? 0.8 : portrait ? 0.45 : 0.5));
+    view.area = best.area;
+    buttons = best.btns;
   }
   function worldTransform() {
     const k = view.k;
@@ -682,8 +731,7 @@
   }
   function hud() {
     const left = view.flip ? 1 : 0, right = 1 - left;
-    const w = Math.min(250, W - 130), h = 44;
-    const x = W < 600 ? Math.max(8, 10) : (W - w) / 2, y = 10;
+    const { x, y, w, h, sx, sy, sw } = hudBox;
     pill(x, y, w, h);
     ctx.textBaseline = 'middle';
     disc(x + 18, y + h / 2, 6, TEAM[left].shirt);
@@ -694,24 +742,27 @@
     ctx.textAlign = 'right'; ctx.fillText(sideName(right), x + w - 30, y + h / 2);
     ctx.font = '900 20px system-ui, sans-serif'; ctx.textAlign = 'center';
     ctx.fillText(G.score[left] + ' – ' + G.score[right], x + w / 2, y + h / 2 + 1);
-    // riga sotto: ping online o regola
+    // ping online o regola, accanto o sotto il punteggio
     ctx.font = '700 12px system-ui, sans-serif'; ctx.fillStyle = COL.muted;
     let sub = 'First to ' + TARGET + ', win by 2';
-    if (mode === 'online' && net && net.rtt) sub = 'Ping ' + Math.round(net.rtt) + ' ms' + (net.direct ? ' · direct' : '');
-    const sw = ctx.measureText(sub).width + 30;
-    pill(x + (w - sw) / 2, y + h + 4, sw, 22);
-    if (mode === 'online' && net && net.rtt) {
+    const ping = mode === 'online' && net && net.rtt;
+    if (ping) sub = 'Ping ' + Math.round(net.rtt) + ' ms' + (net.direct ? ' · direct' : '');
+    const tw = ctx.measureText(sub).width + (ping ? 30 : 22);
+    const px = sx + (sw - tw) / 2;
+    pill(px, sy, tw, 22);
+    if (ping) {
       const ms = Math.round(net.rtt);
-      disc(x + (w - sw) / 2 + 11, y + h + 15, 4, ms <= 100 ? '#22a06b' : ms <= 200 ? '#d39b00' : '#e5484d');
+      disc(px + 11, sy + 11, 4, ms <= 100 ? '#22a06b' : ms <= 200 ? '#d39b00' : '#e5484d');
     }
-    ctx.fillStyle = COL.muted; ctx.fillText(sub, x + w / 2 + 4, y + h + 15.5);
-    // messaggio al centro
+    ctx.fillStyle = COL.muted; ctx.fillText(sub, px + tw / 2 + (ping ? 4 : 0), sy + 11.5);
+    // messaggio al centro del campo (non dello schermo)
     if (G.msgT > 0 && G.msg) {
       ctx.globalAlpha = clamp(G.msgT * 2, 0, 1);
       ctx.font = '800 20px system-ui, sans-serif';
+      const cx = view.ox + WW * view.k / 2;
       const mw = ctx.measureText(G.msg).width + 40, my = view.oy + 150 * view.k;
-      pill(W / 2 - mw / 2, my - 20, mw, 40);
-      ctx.fillStyle = COL.text; ctx.textAlign = 'center'; ctx.fillText(G.msg, W / 2, my + 1);
+      pill(cx - mw / 2, my - 20, mw, 40);
+      ctx.fillStyle = COL.text; ctx.textAlign = 'center'; ctx.fillText(G.msg, cx, my + 1);
       ctx.globalAlpha = 1;
     }
   }
@@ -724,12 +775,19 @@
   }
   function drawButtons() {
     for (const b of buttons) {
-      const on = inp[b.pl][b.k];
+      const on = state === 'playing' && inp[b.pl][b.k];
+      const team = TEAM[b.pl].shirt;
       rr(b.x, b.y, b.w, b.h, 16);
-      ctx.fillStyle = on ? '#6a4af0' : COL.btn; ctx.fill();
-      ctx.lineWidth = 3; ctx.strokeStyle = mode === 'duo' ? TEAM[b.pl].shirt : COL.border; ctx.stroke();
+      ctx.fillStyle = on ? team : COL.btn; ctx.fill();          // premuto: colore del giocatore
+      ctx.lineWidth = 3; ctx.strokeStyle = mode === 'duo' ? team : COL.border; ctx.stroke();
       ctx.fillStyle = on ? '#ffffff' : COL.text;
       arrowIcon(b.x + b.w / 2, b.y + b.h / 2, Math.min(b.w, b.h) * 0.2, b.k);
+      if (mode === 'duo' && b.k === 'j') {
+        // numero del giocatore sul pulsante del salto (P1 blu a sinistra, P2 rosso a destra)
+        disc(b.x + 15, b.y + 15, 10, TEAM[b.pl].shorts);
+        ctx.fillStyle = '#ffffff'; ctx.font = '800 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(b.pl + 1), b.x + 15, b.y + 15.5);
+      }
     }
   }
 
