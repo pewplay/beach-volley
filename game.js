@@ -1,6 +1,8 @@
 // Beach Volley — PewPlay
 // One-on-one beach volleyball seen from the side. Court 800×450 (ground at 400, net at 400).
 // Against the computer, two players on one device or online with the PewPlay module.
+// Online in tempo reale (regola 4a): multiplayer/pewplay-net.js per n+t, età vera dei messaggi,
+// invio 60/s diretto e 30/s via Firebase, ping e sonde; niente inseguimenti a costante fissa.
 // Plain script (no modules): works by opening index.html directly.
 (function () {
   'use strict';
@@ -13,8 +15,8 @@
     { label: 'Normal', speed: 0.88, err: 22, react: 0.12 },
     { label: 'Hard', speed: 1, err: 8, react: 0.04 },
   ];
-  const NET_HZ = 30;            // aggiornamenti al secondo via Firebase
-  const NET_HZ_DIRECT = 60;     // con il collegamento diretto
+  const STEP = 1 / 120;         // fisica a passo fisso
+  const REDUCED = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   // colori fissi delle squadre (uguali nei due temi)
   const TEAM = [
@@ -63,7 +65,7 @@
   let showTouch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
   let buttons = [];               // pulsanti touch disegnati nel canvas
   const pointers = new Map();
-  let room = null, net = null;
+  let room = null, net = null, link = null;   // link = PewPlayNet (multiplayer/pewplay-net.js)
 
   // ── sound ─────────────────────────────────────────
   let actx = null;
@@ -150,7 +152,7 @@
     p.arms = Math.max(0, p.arms - dt * 4);
     p.cool -= dt;
   }
-  function kick(x) { if (G) for (let k = 0; k < 6; k++) G.sand.push({ x: x + rand(-14, 14), y: GROUND, vx: rand(-60, 60), vy: rand(-160, -60), t: 0.5 }); }
+  function kick(x) { if (REDUCED) return; if (G) for (let k = 0; k < 6; k++) G.sand.push({ x: x + rand(-14, 14), y: GROUND, vx: rand(-60, 60), vy: rand(-160, -60), t: 0.5 }); }
   // pareti, soffitto aperto e rete (senza giocatori né sabbia): usata anche per la previsione
   function ballWalls(b, sound) {
     if (b.x < BR) { b.x = BR; b.vx = Math.abs(b.vx) * 0.8; }
@@ -254,7 +256,11 @@
   function dirOf(i) { const d = (i.r ? 1 : 0) - (i.l ? 1 : 0); return view.flip ? -d : d; }
 
   // ── loop ──────────────────────────────────────────
-  let last = performance.now();
+  // Input letto una volta per fotogramma (il proprio giocatore si muove nello stesso
+  // fotogramma in cui il tasto/pulsante è premuto: velocità applicata subito, nessun
+  // inseguimento), fisica a passo fisso 120/s con accumulatore, invio di rete col
+  // ritmo di pewplay-net.js (non legato agli fps).
+  let last = performance.now(), acc = 0;
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
@@ -264,162 +270,180 @@
       for (const s of G.sand) { s.t -= dt; s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 900 * dt; }
       G.sand = G.sand.filter(s => s.t > 0);
     }
-    if (state === 'playing' || (mode === 'online' && net && state !== 'menu')) update(Math.min(dt, 1 / 30));
+    if (state === 'playing' || (mode === 'online' && net && state !== 'menu')) {
+      readInput();
+      acc += dt;
+      let n = 0;
+      while (acc >= STEP && n < 8) { update(STEP); acc -= STEP; n++; }
+      if (n >= 8) acc = 0;
+    } else acc = 0;
+    if (link) {
+      link.frame(dt);
+      const st = link.stats();
+      if (net) { net.rtt = st.rtt; net.direct = st.direct; }
+    }
     if (mode === 'online' && net) watchdog();
     draw();
     requestAnimationFrame(frame);
   }
 
   function update(dt) {
-    readInput();
     if (mode === 'online' && !net.host) { guestUpdate(dt); return; }
-    if (mode === 'online' && (state === 'over' || net.waiting)) { hostSend(dt); return; }
-    const steps = 3, h = dt / steps;
-    for (let k = 0; k < steps; k++) {
-      movePlayer(G.P[0], dirOf(inp[0]), inp[0].j, h);
-      if (mode === 'cpu') ai(G.P[1], h);
-      else if (mode === 'duo') movePlayer(G.P[1], dirOf(inp[1]), inp[1].j, h);
-      else followRemote(G.P[1], h);
-      if (mode === 'online' && net.pending !== null) {
-        net.pending -= h;
-        if (net.pending <= 0) {
-          net.pending = null;
-          const b = G.ball; b.vx = net.pendBall.vx; b.vy = net.pendBall.vy;
-          landed(b);
-        }
-        continue;
+    if (mode === 'online' && (state === 'over' || net.waiting)) return;
+    movePlayer(G.P[0], dirOf(inp[0]), inp[0].j, dt);
+    if (mode === 'cpu') ai(G.P[1], dt);
+    else if (mode === 'duo') movePlayer(G.P[1], dirOf(inp[1]), inp[1].j, dt);
+    else followRemote(G.P[1], dt);
+    if (mode === 'online' && net.pending !== null) {
+      net.pending -= dt;
+      if (net.pending <= 0) {
+        net.pending = null;
+        const b = G.ball; b.vx = net.pendBall.vx; b.vy = net.pendBall.vy;
+        landed(b);
       }
-      if (G.st === 'serve') { G.t -= h; if (G.t <= 0) ballStep(h); }
-      else if (G.st === 'play') ballStep(h);
-      else if (G.st === 'point') {
-        G.t -= h; ballStep(h);
-        if (G.t <= 0) {
-          if (G.over) { G.st = 'done'; finish(G.score[0] > G.score[1] ? 0 : 1); break; }
-          serve();
-          const nm = sideName(G.server);
-          say(nm === 'You' ? 'Your serve' : nm + ' serves', 1);
-        }
+      return;
+    }
+    if (G.st === 'serve') { G.t -= dt; if (G.t <= 0) ballStep(dt); }
+    else if (G.st === 'play') ballStep(dt);
+    else if (G.st === 'point') {
+      G.t -= dt; ballStep(dt);
+      if (G.t <= 0) {
+        if (G.over) { G.st = 'done'; finish(G.score[0] > G.score[1] ? 0 : 1); return; }
+        serve();
+        const nm = sideName(G.server);
+        say(nm === 'You' ? 'Your serve' : nm + ' serves', 1);
       }
     }
-    if (mode === 'online') hostSend(dt);
   }
 
   // ── online ────────────────────────────────────────
   // L'host (giocatore di sinistra) calcola palla e punti. L'ospite è il giocatore di destra ma vede il
   // campo specchiato (si vede a sinistra): muove il suo giocatore sul suo schermo, manda la posizione
   // e decide lui i propri colpi (evento 'hit' affidabile); la palla la prevede con la stessa fisica.
+  // Trasporto, numeri n, orari t, età vera, ping e sonde: multiplayer/pewplay-net.js.
   const R = v => Math.round(v * 10) / 10;
   const STC = { serve: 0, play: 1, point: 2, done: 3 };
   function startOnline(r) {
     room = r;
     mode = 'online';
+    newGame();
     net = {
-      host: r.isHost, acc: 0, seq: 0, again: new Set(),
-      last: null, recvAt: 0, pending: null, pendBall: null, local: null, lastHit: 0,
-      view: { ball: { x: 160, y: 120, vx: 0, vy: 0, rot: 0 }, op: { x: 200, y: GROUND } },
+      host: r.isHost, againMe: false, againPeer: false,
+      last: null, peer: null, target: null,
+      view: { ball: { x: G.ball.x, y: G.ball.y, vx: 0, vy: 0, rot: 0 } },
       prevScore: [0, 0], serveN: -1, ended: false,
-      lastSeen: performance.now(), waiting: false, mineSeq: 0,
-      sentAt: {}, rtt: 0, peerSeq: 0, target: null, direct: !!r.direct, remote: null,
+      pending: null, pendBall: null, localT: null, lastHit: 0, ballInit: false,
+      waiting: false, prevState: null, resumeOver: null, rtt: 0, direct: !!r.direct,
     };
     view.flip = !net.host;
-    newGame();
     if (net.host) r.markPlaying();
-    const onMine = d => {
-      if (!net || !net.host || !d) return;
-      if (typeof d.n === 'number') { if (d.n <= net.peerSeq) return; net.peerSeq = d.n; }
-      if ([d.x, d.y].every(Number.isFinite)) { net.remote = { x: d.x, y: d.y, vx: d.vx || 0, vy: d.vy || 0, a: d.a || 0, f: d.f || -1 }; heard(); }
-      if (typeof d.e === 'number') rttSample(d.e);
-    };
-    const onHit = d => {
-      if (!net || !net.host || !d || state === 'over') return;
-      if (G.st !== 'play' && G.st !== 'serve') return;
-      if (![d.x, d.y, d.vx, d.vy].every(Number.isFinite)) return;
-      const b = G.ball;
-      if (Math.hypot(b.x - d.x, b.y - d.y) > 260) return;
-      b.x = clamp(d.x, NETX + BR, WW - BR); b.y = Math.min(d.y, GROUND - BR); b.vx = d.vx; b.vy = d.vy;
-      net.pending = null;
-      sfx.hit(Math.hypot(d.vx, d.vy));
-      touched(1);
-    };
-    r.on('players-data', all => { for (const uid in all) if (uid !== r.uid && all[uid]) onMine(all[uid]); });
-    r.on('state', s => { if (net && !net.host && s) guestState(s); });
-    r.on('direct-message', m => {
-      if (!net || !m) return;
-      if (m.k === 's' && !net.host && m.s) guestState(m.s);
-      else if (m.k === 'm' && net.host) onMine(m.d);
-      else if (m.k === 'hit' && net.host) onHit(m.d);
+    link = window.PewPlayNet.create(r, {
+      // host: palla, suo giocatore (posizione+velocità), punteggio, servizio, fine
+      // ospite: suo giocatore in coordinate del mondo (posizione+velocità)
+      getState: () => {
+        if (!net.host) {
+          const p = G.P[1];
+          return { x: R(p.x), y: R(p.y), vx: R(p.vx), vy: R(p.vy), a: R(p.arms), f: p.face };
+        }
+        const b = G.ball, p = G.P[0];
+        const moving = net.pending === null && !(G.st === 'serve' && G.t > 0);
+        return {
+          b: [R(b.x), R(b.y), R(b.vx), R(b.vy)],
+          h: [R(p.x), R(p.y), R(p.vx), R(p.vy), R(p.arms), p.face],
+          f: moving ? 1 : 0,
+          g: STC[G.st] || 0,
+          s: [G.score[0], G.score[1]],
+          t: [G.touches[0], G.touches[1]], l: G.last, sv: G.server, v: G.serveN,
+          o: state === 'over' ? (G.score[0] > G.score[1] ? 0 : 1) : -1,
+        };
+      },
+      onState: (d, age) => { heard(); if (net.host) hostState(d, age); else guestState(d, age); },
+      onEvent: (type, d, age) => {
+        heard();
+        if (type === 'hit' && net.host) onGuestHit(d, age);
+        else if (type === 'again') { net.againPeer = true; checkRematch(); }
+      },
     });
-    r.on('direct', open => { if (net) net.direct = open; });
-    r.on('event', e => {
-      if (!net) return;
-      if (e.type === 'again' && net.host) {
-        net.again.add(e.from);
-        if (net.again.size >= 2) { net.again.clear(); newGame(); net.pending = null; state = 'playing'; hideOverlay(); }
-      }
-      if (e.type === 'hit' && !e.mine) onHit(e.d);
-    });
+    // Sonde per tools/mp-test/lag-test.cjs (coordinate del mondo, uguali sui due schermi).
+    // Niente 'meScreen': qui il comando è tastiera/pulsanti, non il puntatore.
+    link.probe('ball', () => [G.ball.x, G.ball.y]);
+    link.probe('p0', () => [G.P[0].x, G.P[0].y]);
+    link.probe('p1', () => [G.P[1].x, G.P[1].y]);
     r.on('player-left', () => leftAlone('Your rival left the match.'));
     r.on('closed', ev => { if (ev && ev.reason !== 'left') leftAlone('The match was closed.'); });
     state = 'playing';
     hideOverlay();
   }
+  function hostState(d, age) {
+    if (!d || ![d.x, d.y].every(Number.isFinite)) return;
+    net.peer = {
+      x: clamp(d.x, NETX + 22, WW - 20), y: Math.min(GROUND, d.y),
+      vx: Number.isFinite(d.vx) ? clamp(d.vx, -RUN, RUN) : 0,
+      vy: Number.isFinite(d.vy) ? clamp(d.vy, -JUMP, 1200) : 0,
+      a: d.a || 0, f: d.f || -1, age, at: performance.now(),
+    };
+  }
+  // posizione dell'avversario: ultima ricevuta + velocità × età vera (tetto 100 ms),
+  // con la gravità sulla y; nessuna interpolazione a costante fissa sopra
+  function extrapPlayer(p, lo, hi) {
+    const m = net.peer;
+    const age = m.age + (performance.now() - m.at);
+    const t = Math.min(age, 100) / 1000;
+    p.x = clamp(link.extrapolate(m.x, m.vx, age, 100), lo, hi);
+    const grav = (m.y < GROUND || m.vy < 0) ? 0.5 * GP * t * t : 0;
+    p.y = clamp(m.y + m.vy * t + grav, GROUND - 220, GROUND);
+    p.vx = m.vx; p.vy = m.vy; p.face = m.f;
+  }
   function followRemote(p, dt) {
-    const m = net.remote;
-    if (!m) return;
-    const k = Math.min(1, dt * 30);
-    p.x += (clamp(m.x, NETX + 22, WW - 20) - p.x) * k;
-    p.y += (Math.min(GROUND, m.y) - p.y) * k;
-    p.vx = m.vx; p.vy = m.vy; p.arms = Math.max(p.arms, m.a); p.face = m.f;
+    if (!net.peer) return;
+    extrapPlayer(p, NETX + 22, WW - 20);
+    p.arms = Math.max(p.arms, net.peer.a);
     p.arms = Math.max(0, p.arms - dt * 4); p.cool -= dt;
   }
-  function hostSend(dt) {
-    net.acc += dt;
-    if (net.acc < 1 / (net.direct ? NET_HZ_DIRECT : NET_HZ)) return;
-    net.acc = 0;
-    net.seq++;
-    net.sentAt[net.seq % 128] = { n: net.seq, t: performance.now() };
-    const b = G.ball, p = G.P[0];
-    const moving = net.pending === null && !(G.st === 'serve' && G.t > 0);
-    const st = {
-      b: [R(b.x), R(b.y), R(b.vx), R(b.vy)],
-      h: [R(p.x), R(p.y), R(p.vx), R(p.vy), R(p.arms), p.face],
-      f: moving ? 1 : 0,
-      g: STC[G.st] || 0,
-      s: [G.score[0], G.score[1]],
-      t: [G.touches[0], G.touches[1]], l: G.last, sv: G.server, v: G.serveN,
-      o: state === 'over' ? (G.score[0] > G.score[1] ? 0 : 1) : -1,
-      e: net.peerSeq, n: net.seq,
-    };
-    if (!room.sendDirect({ k: 's', s: st })) room.replaceState(st).catch(() => {});
-    else if (net.seq % 30 === 0) room.replaceState(st).catch(() => {});
+  // colpo dell'ospite (deciso da lui nel fotogramma del contatto): lo applico riportando
+  // la palla avanti dell'età vera del messaggio, con la stessa fisica
+  function onGuestHit(d, age) {
+    if (!net || !net.host || !d || state === 'over') return;
+    if (G.st !== 'play' && G.st !== 'serve') return;
+    if (![d.x, d.y, d.vx, d.vy].every(Number.isFinite)) return;
+    const b = G.ball;
+    if (Math.hypot(b.x - d.x, b.y - d.y) > 260) return;
+    const sp = Math.hypot(d.vx, d.vy), k = sp > 640 ? 640 / sp : 1;
+    const q = advanceBall({ x: clamp(d.x, NETX + BR, WW - BR), y: Math.min(d.y, GROUND - BR), vx: d.vx * k, vy: d.vy * k },
+      Math.min(age, 250) / 1000);
+    b.x = q.x; b.y = q.y; b.vx = q.vx; b.vy = q.vy;
+    net.pending = null;
+    sfx.hit(Math.hypot(d.vx, d.vy));
+    touched(1);
   }
-  function rttSample(seq) {
-    const rec = net.sentAt[seq % 128];
-    if (!rec || rec.n !== seq || rec.used) return;
-    rec.used = true;
-    const ms = performance.now() - rec.t;
-    if (ms > 0 && ms < 3000) net.rtt = net.rtt ? net.rtt * 0.85 + ms * 0.15 : ms;
+  // la palla senza giocatori (gravità, pareti, rete, rimbalzo sulla sabbia): previsione dell'ospite
+  function advanceInPlace(q, dt) {
+    q.vy += GB * dt; q.x += q.vx * dt; q.y += q.vy * dt;
+    ballWalls(q, false);
+    if (q.y + BR >= GROUND) {
+      q.y = GROUND - BR;
+      q.vy = Math.abs(q.vy) > 40 ? -Math.abs(q.vy) * 0.35 : 0; q.vx *= 0.5;
+    }
   }
-  // la palla senza giocatori (gravità, pareti, rete) per t secondi: previsione dell'ospite
   function advanceBall(p, t) {
     const q = { x: p.x, y: p.y, vx: p.vx, vy: p.vy };
     let left = t;
     while (left > 1e-4) {
-      const h = Math.min(1 / 120, left); left -= h;
-      q.vy += GB * h; q.x += q.vx * h; q.y += q.vy * h;
-      ballWalls(q, false);
-      if (q.y + BR >= GROUND) { q.y = GROUND - BR; q.vy = 0; q.vx *= 0.5; }
+      const h = Math.min(STEP, left); left -= h;
+      advanceInPlace(q, h);
     }
     return q;
   }
-  function guestState(s) {
-    if (!s.b || !s.h || !s.s) return;
-    if (net.last && typeof s.n === 'number' && s.n <= net.last.n && s.n > net.last.n - 1000) return;
-    net.last = s; net.recvAt = performance.now();
-    heard();
-    if (typeof s.e === 'number') rttSample(s.e);
-    const lead = Math.min(0.2, (net.rtt || 120) / 2000);
-    net.target = advanceBall({ x: s.b[0], y: s.b[1], vx: s.b[2], vy: s.b[3] }, s.f ? lead : 0);
+  function guestState(s, age) {
+    if (!s || !s.b || !s.h || !s.s) return;
+    net.last = s;
+    net.peer = {
+      x: clamp(s.h[0], 20, NETX - 22), y: Math.min(GROUND, s.h[1]),
+      vx: s.h[2] || 0, vy: s.h[3] || 0, a: s.h[4] || 0, f: s.h[5] || 1,
+      age, at: performance.now(),
+    };
+    // palla dell'host portata avanti dell'età vera del messaggio, con la stessa fisica
+    net.target = advanceBall({ x: s.b[0], y: s.b[1], vx: s.b[2], vy: s.b[3] }, s.f ? Math.min(age, 250) / 1000 : 0);
     G.score = [s.s[0], s.s[1]];
     G.touches = s.t || [0, 0]; G.last = typeof s.l === 'number' ? s.l : -1;
     G.st = ['serve', 'play', 'point', 'done'][s.g] || 'play';
@@ -434,7 +458,7 @@
         kick(net.target.x); sfx.sand();
       }
       net.prevScore = [s.s[0], s.s[1]];
-      net.local = null;
+      net.localT = null;
     }
     if (s.v !== net.serveN) {
       // nuovo servizio: il mio giocatore torna al suo posto
@@ -442,79 +466,99 @@
       net.serveN = s.v;
       const p = G.P[1];
       p.x = s.sv === 1 ? 640 : 600; p.y = GROUND; p.vy = 0;
-      net.local = null;
+      net.localT = null;
       net.view.ball = { x: s.b[0], y: s.b[1], vx: 0, vy: 0, rot: 0 };
+      net.ballInit = true;
       say(s.sv === 1 ? 'Your serve' : 'Rival serves', fresh ? 1.2 : 1);
     }
     if (s.o >= 0 && !net.ended) { net.ended = true; finish(s.o); }
-    if (s.o < 0 && net.ended) { net.ended = false; state = 'playing'; hideOverlay(); }
+    if (s.o < 0 && net.ended) {
+      net.ended = false; net.againMe = false; net.againPeer = false;
+      state = 'playing'; hideOverlay();
+    }
   }
+  // Ospite, a ogni passo fisso: il mio giocatore si muove subito col comando, la palla
+  // gira in locale con la stessa fisica dell'host e viene corretta verso lo stato
+  // portato avanti dell'età vera (net.correct ~80 ms, salto se errore > 90). Il mio
+  // colpo lo decido qui e lo mando all'host come evento affidabile con n e t.
   function guestUpdate(dt) {
     const p = G.P[1];
     if (state !== 'over') movePlayer(p, dirOf(inp[1]), inp[1].j, dt);
-    net.acc += dt;
-    if (net.acc >= 1 / (net.direct ? NET_HZ_DIRECT : NET_HZ)) {
-      net.acc = 0;
-      net.mineSeq++;
-      net.sentAt[net.mineSeq % 128] = { n: net.mineSeq, t: performance.now() };
-      const mine = { x: R(p.x), y: R(p.y), vx: R(p.vx), vy: R(p.vy), a: R(p.arms), f: p.face, n: net.mineSeq, e: net.last ? net.last.n : 0 };
-      if (!room.sendDirect({ k: 'm', d: mine }) || net.mineSeq % 30 === 0) room.setMine(mine).catch(() => {});
-    }
     const s = net.last;
     if (!s) return;
-    const v = net.view, now = performance.now();
-    if (net.target && s.f) net.target = advanceBall(net.target, dt);
-    const tgt = net.target || { x: s.b[0], y: s.b[1], vx: 0, vy: 0 };
-    // il mio colpo: lo calcolo qui, lo mostro subito e lo mando all'host
-    if (state === 'playing' && s.f && s.g <= 1 && now - net.lastHit > 150) {
-      const cur = net.local || { x: v.ball.x, y: v.ball.y, vx: tgt.vx, vy: tgt.vy };
-      const q = bounce(cur, p);
+    const v = net.view, b = v.ball, tgt = net.target, now = performance.now();
+    if (s.f && tgt) advanceInPlace(tgt, dt);
+    const oldX = b.x;
+    if (!net.ballInit && tgt) { b.x = tgt.x; b.y = tgt.y; b.vx = tgt.vx; b.vy = tgt.vy; net.ballInit = true; }
+    else if (!s.f && net.localT === null) {
+      // servizio in attesa o punto in attesa di conferma: la palla sta dove dice l'host
+      if (tgt) { b.x = tgt.x; b.y = tgt.y; b.vx = tgt.vx; b.vy = tgt.vy; }
+    } else {
+      advanceInPlace(b, dt);
+      if (net.localT !== null) {
+        // mio colpo previsto in locale: aspetto che l'host lo confermi prima di correggere
+        net.localT += dt;
+        const confirmed = net.localT > 0.08 && tgt && (tgt.vx * b.vx + tgt.vy * b.vy) > 0 && Math.hypot(tgt.x - b.x, tgt.y - b.y) < 60;
+        if (confirmed || net.localT > 0.4) net.localT = null;
+      }
+      if (net.localT === null && tgt) {
+        const err = Math.hypot(tgt.x - b.x, tgt.y - b.y);
+        if (err > 90) { b.x = tgt.x; b.y = tgt.y; b.vx = tgt.vx; b.vy = tgt.vy; }
+        else {
+          link.correct(b, tgt, dt, 80, 90);
+          const k = 1 - Math.exp(-dt * 1000 / 80);
+          b.vx += (tgt.vx - b.vx) * k; b.vy += (tgt.vy - b.vy) * k;
+        }
+      }
+    }
+    // il mio colpo: calcolato qui, mostrato subito, mandato all'host
+    if (state === 'playing' && s.f && s.g <= 1 && net.localT === null && now - net.lastHit > 150) {
+      const q = bounce(b, p);
       if (q) {
-        net.local = { x: q.x, y: q.y, vx: q.vx, vy: q.vy, t: 0 };
-        net.target = { x: q.x, y: q.y, vx: q.vx, vy: q.vy };
+        b.x = q.x; b.y = q.y; b.vx = q.vx; b.vy = q.vy;
+        if (tgt) { tgt.x = q.x; tgt.y = q.y; tgt.vx = q.vx; tgt.vy = q.vy; }
+        net.localT = 0;
         net.lastHit = now;
         p.arms = 1; p.cool = 0.15;
         sfx.hit(Math.hypot(q.vx, q.vy));
-        const hit = { x: R(q.x), y: R(q.y), vx: R(q.vx), vy: R(q.vy) };
-        if (!room.sendDirect({ k: 'hit', d: hit }, { reliable: true })) room.send('hit', hit).catch(() => {});
+        link.event('hit', { x: R(q.x), y: R(q.y), vx: R(q.vx), vy: R(q.vy) });
       }
     }
-    const oldX = v.ball.x;
-    if (net.local) {
-      const L = net.local;
-      L.t += dt;
-      const n = advanceBall(L, dt); L.x = n.x; L.y = n.y; L.vx = n.vx; L.vy = n.vy;
-      const confirmed = L.t > 0.08 && Math.hypot(tgt.x - L.x, tgt.y - L.y) < 60;
-      if (confirmed || L.t > 0.4) net.local = null;
-      v.ball.x = L.x; v.ball.y = L.y; v.ball.vx = L.vx; v.ball.vy = L.vy;
-    } else if (Math.hypot(tgt.x - v.ball.x, tgt.y - v.ball.y) > 90) { v.ball.x = tgt.x; v.ball.y = tgt.y; v.ball.vx = tgt.vx; v.ball.vy = tgt.vy; }
-    else {
-      const kc = Math.min(1, dt * 28);
-      v.ball.x += (tgt.x - v.ball.x) * kc; v.ball.y += (tgt.y - v.ball.y) * kc; v.ball.vx = tgt.vx; v.ball.vy = tgt.vy;
-    }
-    v.ball.rot = (v.ball.rot || 0) + (v.ball.x - oldX) / BR;
-    G.ball = v.ball;
+    b.rot = (b.rot || 0) + (b.x - oldX) / BR;
+    G.ball = b;
     // l'host (a sinistra nel mondo) estrapolato con la sua velocità
-    const age = Math.min(0.15, (now - net.recvAt) / 1000 + (net.rtt || 120) / 2000);
-    const o = G.P[0], km = Math.min(1, dt * 30);
-    o.x += (clamp(s.h[0] + s.h[2] * age, 20, NETX - 22) - o.x) * km;
-    o.y += (Math.min(GROUND, s.h[1] + s.h[3] * age) - o.y) * km;
-    o.arms = s.h[4] || 0; o.face = s.h[5] || 1; o.vx = s.h[2];
+    if (net.peer) {
+      const o = G.P[0];
+      extrapPlayer(o, 20, NETX - 22);
+      o.arms = net.peer.a;
+    }
+  }
+  function requestRematch() {
+    if (!link || !net) return;
+    net.againMe = true;
+    link.event('again', {});
+    checkRematch();
+  }
+  function checkRematch() {
+    if (!net || !net.host || !net.againMe || !net.againPeer) return;
+    net.againMe = false; net.againPeer = false;
+    newGame();
+    net.pending = null; net.peer = null;
+    state = 'playing';
+    hideOverlay();
   }
   // ── l'avversario non risponde più ─────────────────
   const WAIT_AFTER = 4000, GIVE_UP_AFTER = 15000;
   function heard() {
-    if (!net) return;
-    net.lastSeen = performance.now();
-    if (net.waiting) {
-      net.waiting = false;
-      if (net.prevState === 'over') { if (net.resumeOver) net.resumeOver(); }
-      else if (net.prevState === 'paused') { state = 'playing'; pause(); }
-      else { state = 'playing'; hideOverlay(); }
-    }
+    if (!net || !net.waiting) return;
+    net.waiting = false;
+    if (net.prevState === 'over') { if (net.resumeOver) net.resumeOver(); }
+    else if (net.prevState === 'paused') { state = 'playing'; pause(); }
+    else { state = 'playing'; hideOverlay(); }
   }
   function watchdog() {
-    const silent = performance.now() - net.lastSeen;
+    if (!link) return;
+    const silent = link.silence();
     if (silent > GIVE_UP_AFTER) { leftAlone('Your rival lost the connection or closed the game.'); return; }
     if (silent > WAIT_AFTER && !net.waiting) {
       net.waiting = true;
@@ -528,16 +572,15 @@
   }
   function leftAlone(msg) {
     if (!net) return;
-    const r = room;
-    net = null; room = null; view.flip = false;
-    if (r) r.leave().catch(() => {});
+    leaveOnline();
     state = 'over';
     mode = 'cpu';
     showActions('Match over', msg, 'Main menu', openMenu, null, null);
   }
   function leaveOnline() {
     const r = room;
-    net = null; room = null; view.flip = false;
+    if (link) link.destroy();
+    link = null; net = null; room = null; view.flip = false;
     if (r) r.leave().catch(() => {});
   }
 
@@ -674,6 +717,9 @@
     ctx.beginPath(); ctx.moveTo(-6, -38); ctx.lineTo(-8 + run * 8, air ? -14 : 0); ctx.moveTo(6, -38); ctx.lineTo(8 - run * 8, air ? -18 : 0); ctx.stroke();
     ctx.fillStyle = c.shorts; rr(-13, -46, 26, 14, 4); ctx.fill();
     ctx.fillStyle = c.shirt; rr(-14, -76, 28, 32, 8); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    if (p.side === 0) ctx.fillRect(-14, -62, 28, 5);
+    else for (let i = 0; i < 4; i++) ctx.fillRect(-13 + i * 7, -62, 4, 5);
     const up = Math.max(p.arms, air ? 0.8 : 0.25);
     ctx.lineWidth = 7;
     for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s * 11, -72); ctx.lineTo(s * lerp(20, 12, up), lerp(-50, -104, up)); ctx.stroke(); }
@@ -746,7 +792,7 @@
     ctx.font = '700 12px system-ui, sans-serif'; ctx.fillStyle = COL.muted;
     let sub = 'First to ' + TARGET + ', win by 2';
     const ping = mode === 'online' && net && net.rtt;
-    if (ping) sub = 'Ping ' + Math.round(net.rtt) + ' ms' + (net.direct ? ' · direct' : '');
+    if (ping) sub = 'Ping ' + Math.round(net.rtt) + ' ms · ' + (net.direct ? 'direct' : 'relay');
     const tw = ctx.measureText(sub).width + (ping ? 30 : 22);
     const px = sx + (sw - tw) / 2;
     pill(px, sy, tw, 22);
@@ -817,8 +863,7 @@
     if (who === me || mode === 'duo') sfx.win(); else sfx.lose();
     if (mode === 'online') {
       showActions(title, text, 'Rematch', () => {
-        if (!room) return;
-        room.send('again', null).catch(() => {});
+        requestRematch();
         ovText.textContent = 'Waiting for your rival…';
       }, 'Leave', () => { leaveOnline(); openMenu(); });
     } else {
