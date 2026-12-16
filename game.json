@@ -1,16 +1,16 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Beach Volley",
-  "description": "One-on-one beach volleyball: run, jump and bump the ball over the net against the CPU, a friend on the same device or a rival online.",
-  "about": "Beach Volley is a one-on-one volleyball match on a sunny beach, seen from the side. The ball moves with real physics: it arcs through the air, bounces off raised arms, clips the net tape and rebounds from the edges of the court, so every rally feels a little different.\n\nYou only need to run left and right and jump. Where the ball meets your hands decides where it goes: step behind it to push it over the net, meet it underneath to send it high and set yourself up. Each side may touch the ball up to three times before it crosses, and if it lands in the sand on your side the point goes to your opponent. Every rally scores, the winner serves next, and the first to 11 points with a two-point lead takes the match.\n\nPlay against the computer on Easy, Normal or Hard, challenge a friend on the same screen with one side each, or play online: create a match and share the code, join a friend's code or pick a quick match against someone who is waiting. Clean, simple graphics follow the light or dark theme of the site.",
-  "howToPlay": "Run left and right and jump to bounce the ball over the net with your hands. Keep it from touching the sand on your side and use at most three touches before it crosses. Every rally scores a point and the winner serves. First to 11, winning by two, takes the match.",
+  "description": "One-on-one beach volleyball on a sunny court: run, jump and bump the ball over the net against the CPU, a friend on the same device or a rival online. First to 11, winning by two.",
+  "about": "Beach Volley is a one-on-one volleyball match on a sunny beach, seen from the side: blue on the left, red on the right, sea and a sailboat behind the court. The ball moves with real physics: it arcs through the air, bounces off raised arms, clips the net tape and rebounds from the edges of the court, so every rally feels a little different.\n\nYou only need to run left and right and jump: on a touch screen drag the floating joystick that appears under your thumb to run (further means faster) and tap the round JUMP button. Where the ball meets your hands decides where it goes: step behind it to push it over the net, meet it underneath to send it high and set yourself up. Each side may touch the ball up to three times before it crosses (the dots under each score count the touches), and if it lands in the sand on your side the point goes to your opponent. Every rally scores, the winner serves next, and the first to 11 points with a two-point lead takes the match. The score sits big at the top centre, with the mode at the top left and the first-to-11 rule written into the scoreboard.\n\nPlay against the computer on Easy, Normal or Hard, challenge a friend on the same screen with one side each and a floating joystick plus JUMP button for both players, or play online: create a match and share the code, join a friend's code or pick a quick match against someone who is waiting. Online, a small ping readout sits at the bottom left. The red button at the top right switches fullscreen on and off from inside the game, in the menu too, so you can always get back out. Clean, simple graphics follow the light or dark theme of the site.",
+  "howToPlay": "Drag the floating joystick to run left and right (or use the arrow keys) and tap JUMP to bounce the ball over the net with your hands. Keep it from touching the sand on your side and use at most three touches before it crosses: the dots under your score count them. Every rally scores a point and the winner serves. First to 11, winning by two, takes the match.",
   "controls": [
     {
-      "input": "◀ ▶ buttons",
-      "action": "Run left and right"
+      "input": "Floating joystick (touch)",
+      "action": "Run left and right: drag further to run faster"
     },
     {
-      "input": "▲ button",
+      "input": "JUMP button (touch)",
       "action": "Jump"
     },
     {
@@ -23,23 +23,29 @@
     },
     {
       "input": "A D + W",
-      "action": "Left player in 2 players mode"
+      "action": "Left (blue) player in 2 players mode"
     },
     {
       "input": "← → + ↑",
-      "action": "Right player in 2 players mode"
+      "action": "Right (red) player in 2 players mode"
+    },
+    {
+      "input": "Red button, top right",
+      "action": "Fullscreen on/off, also from the menu"
     },
     {
       "input": "Esc / P",
-      "action": "Pause"
+      "action": "Pause (in fullscreen, Esc leaves fullscreen)"
     }
   ],
   "tips": [
     "Stand slightly behind the ball to send it towards the net.",
     "Jump late to hit the ball harder and flatter.",
-    "Use your extra touches to set the ball up when you are out of position.",
+    "On touch, the joystick appears where your thumb lands: small drags for small steps, full drag to sprint, and you can hold JUMP with the other thumb at the same time.",
+    "Use your extra touches to set the ball up when you are out of position: watch the touch dots under the score.",
     "Aim deep into the back of the court, far from your opponent.",
-    "Online, the ping under the score shows how fast your connection is."
+    "Online, the small ping at the bottom left shows how fast your connection is.",
+    "On a phone, tap the red button top right for fullscreen; tap it again to come back out."
   ],
   "faq": [
     {
@@ -48,15 +54,19 @@
     },
     {
       "question": "Can I play Beach Volley online?",
-      "answer": "Yes. Choose Play online, then create a match and share the code with a friend, join with a friend's code, or pick Quick match to play someone else who is waiting. There is no chat."
+      "answer": "Yes. Choose Online, then create a match and share the code with a friend, join with a friend's code, or pick Quick match to play someone else who is waiting. There is no chat, and a small ping readout at the bottom left shows your connection speed."
     },
     {
       "question": "Can two people play on the same device?",
-      "answer": "Yes. In 2 players mode each player has one side of the court: on a touch screen each gets their own run and jump buttons, on a keyboard the left player uses A, D and W and the right player the arrow keys."
+      "answer": "Yes. In 2 players mode each player has one side of the court: on a touch screen blue gets a floating joystick and JUMP button on the left and red the same on the right; on a keyboard the left player uses A, D and W and the right player the arrow keys."
     },
     {
       "question": "How does scoring work?",
-      "answer": "Every rally scores a point, the winner of the point serves, and the first to 11 wins as long as they lead by at least two points. A fourth touch on the same side gives the point to the opponent."
+      "answer": "Every rally scores a point, the winner of the point serves, and the first to 11 wins as long as they lead by at least two points. A fourth touch on the same side gives the point to the opponent. The score and the first-to-11 rule are always shown big at the top centre."
+    },
+    {
+      "question": "How do I use fullscreen?",
+      "answer": "Tap the red button at the top right: it works in the menu and during the match, and tapping it again (or pressing Esc) leaves fullscreen. On iPhone, where Safari does not offer element fullscreen, the button is hidden."
     }
   ],
   "category": "Sports",

@@ -4,6 +4,10 @@
 // Online in tempo reale (regola 4a): multiplayer/pewplay-net.js per n+t, età vera dei messaggi,
 // invio 60/s diretto e 30/s via Firebase, ping e sonde; niente inseguimenti a costante fissa.
 // Plain script (no modules): works by opening index.html directly.
+// Zero-bar HUD (Tank Duel standard, adapted): mode panel top-left, big
+// scoreboard top-centre with player colour bars and the first-to-11 rule,
+// red fullscreen + pause/sound top-right (also in the menu), mini ping
+// bottom-left online only. Panels barely rounded, never pills.
 (function () {
   'use strict';
 
@@ -25,8 +29,8 @@
   ];
   const COL = {};
   const THEMES = {
-    light: { sky: '#cfe8f6', cloud: '#ffffff', sun: '#ffd45a', sea: '#4fa9cf', foam: '#e8f6fb', sand: '#ecd5a2', line: '#d2b67e', post: '#4a4a58', tape: '#ffffff', mesh: 'rgba(40,40,60,.35)', shade: 'rgba(90,60,20,.16)', panel: '#ffffff', border: '#e2e1e8', text: '#161622', muted: '#5f5f73', ball: '#ffffff', ballLine: '#2a2a3a', btn: 'rgba(255,255,255,.9)' },
-    dark: { sky: '#17223a', cloud: '#22304d', sun: '#e8e4d0', sea: '#1d4a66', foam: '#3d7592', sand: '#7d6a4a', line: '#68573a', post: '#c9c8d6', tape: '#e8e8ee', mesh: 'rgba(220,220,235,.35)', shade: 'rgba(0,0,0,.25)', panel: '#14141d', border: '#252532', text: '#f2f2f7', muted: '#a1a1b3', ball: '#ffffff', ballLine: '#2a2a3a', btn: 'rgba(20,20,29,.9)' },
+    light: { sky: '#a8d8f0', sky2: '#e3f4fb', sea2: '#2e8fb8', sand2: '#e0c184', cloud: '#ffffff', sun: '#ffd45a', sea: '#4fa9cf', foam: '#e8f6fb', sand: '#ecd5a2', line: '#d2b67e', post: '#4a4a58', tape: '#ffffff', mesh: 'rgba(40,40,60,.35)', shade: 'rgba(90,60,20,.16)', panel: '#ffffff', border: '#e2e1e8', text: '#161622', muted: '#5f5f73', ball: '#ffffff', ballLine: '#2a2a3a', btn: 'rgba(255,255,255,.9)' },
+    dark: { sky: '#101d33', sky2: '#1d3350', sea2: '#123c55', sand2: '#66552f', cloud: '#22304d', sun: '#e8e4d0', sea: '#1d4a66', foam: '#3d7592', sand: '#7d6a4a', line: '#68573a', post: '#c9c8d6', tape: '#e8e8ee', mesh: 'rgba(220,220,235,.35)', shade: 'rgba(0,0,0,.25)', panel: '#14141d', border: '#252532', text: '#f2f2f7', muted: '#a1a1b3', ball: '#ffffff', ballLine: '#2a2a3a', btn: 'rgba(20,20,29,.9)' },
   };
   function applyTheme() {
     const t = (window.PewPlayTheme && window.PewPlayTheme.get()) || 'dark';
@@ -50,7 +54,11 @@
   const overlay = $('overlay'), ovTitle = $('ov-title'), ovText = $('ov-text');
   const startEl = $('start'), recordEl = $('record');
   const ovPrimary = $('ov-primary'), ovSecondary = $('ov-secondary');
-  const btnPause = $('btn-pause'), btnSound = $('btn-sound');
+  const btnPause = $('btn-pause'), btnSound = $('btn-sound'), btnFs = $('btn-fullscreen');
+  const hudMode = $('hud-mode'), hudModeName = $('hud-mode-name'), hudModeSub = $('hud-mode-sub');
+  const scoreEl = $('scoreboard'), pingEl = $('ping'), pingMs = $('ping-ms');
+  const sbNameL = $('sb-name-l'), sbNameR = $('sb-name-r'), sbScoreL = $('sb-score-l'), sbScoreR = $('sb-score-r');
+  const sbServe = $('sb-serve'), sbTouchL = $('sb-touch-l').children, sbTouchR = $('sb-touch-r').children;
   const segBtns = Array.from(document.querySelectorAll('.seg-btn'));
   function paintLevel() { segBtns.forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.level) === level))); }
 
@@ -63,8 +71,26 @@
   let state = 'menu';             // menu | playing | paused | over
   let G = null, keys = {}, time = 0, ovActions = {};
   let showTouch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-  let buttons = [];               // pulsanti touch disegnati nel canvas
-  const pointers = new Map();
+  const touchEl = $('touch-controls');
+  const tcSets = Array.from(touchEl.querySelectorAll('.tc-set')).map(el => ({
+    el, zone: el.querySelector('.tc-zone'), stick: el.querySelector('.tc-stick'),
+    knob: el.querySelector('.tc-knob'), jumpBtn: el.querySelector('.tc-jump'),
+    pointerId: null, cx: 0, cy: 0,
+  }));
+  // stato touch per giocatore: asse joystick -1..1 (proporzionale) + salto
+  const touchState = [{ axis: 0, jump: false }, { axis: 0, jump: false }];
+  function resetTouch() {
+    for (const t of touchState) { t.axis = 0; t.jump = false; }
+    for (const set of tcSets) { set.pointerId = null; set.stick.classList.remove('active'); set.jumpBtn.classList.remove('on'); }
+  }
+  function restStick(set) {
+    // hint a riposo: joystick fantasma in basso, lato del giocatore
+    const duo = mode === 'duo';
+    const x = set === tcSets[0] ? (duo ? W * 0.135 : 84) : W * 0.865;
+    set.cx = x; set.cy = H - 84;
+    set.stick.style.left = set.cx + 'px'; set.stick.style.top = set.cy + 'px';
+    set.knob.style.transform = 'translate(-50%,-50%)';
+  }
   let room = null, net = null, link = null;   // link = PewPlayNet (multiplayer/pewplay-net.js)
 
   // ── sound ─────────────────────────────────────────
@@ -148,7 +174,7 @@
     if (p.y >= GROUND) { if (p.vy > 300) kick(p.x); p.y = GROUND; p.vy = 0; }
     const lo = p.side ? NETX + 22 : 20, hi = p.side ? WW - 20 : NETX - 22;
     p.x = clamp(p.x, lo, hi);
-    if (dir) p.face = dir;
+    if (dir) p.face = Math.sign(dir);
     p.arms = Math.max(0, p.arms - dt * 4);
     p.cool -= dt;
   }
@@ -237,9 +263,9 @@
   }
 
   // ── input ─────────────────────────────────────────
-  const inp = [{ l: false, r: false, j: false }, { l: false, r: false, j: false }];
+  const inp = [{ l: false, r: false, j: false, axis: 0 }, { l: false, r: false, j: false, axis: 0 }];
   function readInput() {
-    for (const i of inp) { i.l = i.r = i.j = false; }
+    for (const i of inp) { i.l = i.r = i.j = false; i.axis = 0; }
     const solo = mode !== 'duo', me = solo ? mySide() : 0;
     if (solo) {
       const a = inp[me];
@@ -248,12 +274,13 @@
       inp[0].l = !!keys.KeyA; inp[0].r = !!keys.KeyD; inp[0].j = !!(keys.KeyW || keys.Space);
       inp[1].l = !!keys.ArrowLeft; inp[1].r = !!keys.ArrowRight; inp[1].j = !!(keys.ArrowUp || keys.Enter);
     }
-    for (const pt of pointers.values()) for (const b of buttons) {
-      if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) inp[b.pl][b.k] = true;
+    for (let pl = 0; pl < 2; pl++) {
+      if (touchState[pl].axis) inp[pl].axis = touchState[pl].axis;
+      if (touchState[pl].jump) inp[pl].j = true;
     }
   }
   // direzione nel mondo: l'ospite online vede il campo specchiato
-  function dirOf(i) { const d = (i.r ? 1 : 0) - (i.l ? 1 : 0); return view.flip ? -d : d; }
+  function dirOf(i) { const d = (i.r ? 1 : 0) - (i.l ? 1 : 0) || i.axis || 0; return view.flip ? -d : d; }
 
   // ── loop ──────────────────────────────────────────
   // Input letto una volta per fotogramma (il proprio giocatore si muove nello stesso
@@ -605,74 +632,24 @@
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     readSafe();
   }
-  let hudBox = null;
-  // punteggio in alto: nella riga dei pulsanti pausa/audio se c'è posto, altrimenti sotto di loro
-  function planHud() {
-    const S = SAFE, x = S.l + HEAD_X;
-    const inRow = W - S.l - S.r - HEAD_X * 2 - BTN_W - 12;
-    ctx.font = '700 12px system-ui, sans-serif';
-    const subW = Math.max(ctx.measureText('First to ' + TARGET + ', win by 2').width, ctx.measureText('Ping 999 ms · direct').width) + 30;
-    if (inRow >= 210) {
-      const w = Math.min(250, inRow), y = S.t + HEAD_Y;
-      if (inRow >= w + 8 + subW) return { x, y, w, h: 44, sx: x + w + 8, sy: y + 11, sw: subW, bottom: y + 44 };
-      return { x, y, w, h: 44, sx: x + (w - subW) / 2, sy: y + 48, sw: subW, bottom: y + 70 };
-    }
-    const w = Math.min(250, W - S.l - S.r - HEAD_X * 2), y = S.t + HEAD_Y + 44 + 8;
-    return { x, y, w, h: 44, sx: x + (w - subW) / 2, sy: y + 48, sw: subW, bottom: y + 70 };
+  // spazio in alto per scoreboard/modo/pulsanti: misurato dal DOM, mai sovrapposto al campo
+  function hudTop() {
+    if (state === 'menu' || !G) return SAFE.t + 76;
+    const r = scoreEl.getBoundingClientRect();
+    return Math.max(r.bottom, SAFE.t + 70) + 12;
   }
-  // prova le disposizioni possibili dei pulsanti (sotto il campo o ai lati) e tiene quella col campo più grande
+  // campo a tutta area sotto l'HUD: joystick flottante e JUMP sono overlay
+  // semitrasparenti in basso (come Tank), non rubano spazio al campo.
   function layout() {
     const S = SAFE, portrait = H > W;
     const touch = showTouch && state !== 'menu';
-    const duo = mode === 'duo';
-    hudBox = planHud();
-    const top = hudBox.bottom + 8, L = S.l + EDGE, R = W - S.r - EDGE, B = H - S.b - EDGE;
-    const cL = S.l + CTRL_SIDE, cR = W - S.r - CTRL_SIDE, cB = H - S.b - CTRL_BOTTOM;
-    const cands = [];
-    const fit = (x0, y0, x1, y1) => Math.min((x1 - x0) / WW, (y1 - y0) / FIELD_H);
-    const g = 8;
-    if (!touch) cands.push({ area: [L, top, R, B], btns: [] });
-    else if (!duo) {
-      const pl = mySide();
-      // sotto: ◀ ▶ a sinistra, salto a destra
-      let bs = Math.round(clamp(Math.min(W, H) * 0.17, 56, 86)), y = cB - bs;
-      cands.push({ bs, area: [L, top, R, y - GAP], btns: [{ pl, k: 'l', x: cL, y, w: bs, h: bs }, { pl, k: 'r', x: cL + bs + g, y, w: bs, h: bs }, { pl, k: 'j', x: cR - bs * 1.25, y, w: bs * 1.25, h: bs }] });
-      // ai lati del campo (in orizzontale): ◀ ▶ in basso a sinistra, salto in basso a destra
-      bs = Math.round(clamp(H * 0.17, 56, 80)); y = cB - bs;
-      cands.push({ bs, area: [cL + 2 * bs + g + GAP, top, cR - bs * 1.25 - GAP, B], btns: [{ pl, k: 'l', x: cL, y, w: bs, h: bs }, { pl, k: 'r', x: cL + bs + g, y, w: bs, h: bs }, { pl, k: 'j', x: cR - bs * 1.25, y, w: bs * 1.25, h: bs }] });
-    } else {
-      // due giocatori: Blue (P1) a sinistra, Red (P2) a destra, mai uno sopra e uno sotto
-      const row = (bs, y) => [0, 1].flatMap(pl => {
-        const x0 = pl ? cR - 3 * bs - 2 * g : cL;
-        return [{ pl, k: 'l', x: x0, y, w: bs, h: bs }, { pl, k: 'r', x: x0 + bs + g, y, w: bs, h: bs }, { pl, k: 'j', x: x0 + 2 * (bs + g), y, w: bs, h: bs }];
-      });
-      // salto sopra le frecce (gruppo più stretto)
-      const stack = bs => [0, 1].flatMap(pl => {
-        const gw = 2 * bs + g, x0 = pl ? cR - gw : cL, y = cB - bs, y2 = y - bs - g;
-        return [{ pl, k: 'j', x: x0, y: y2, w: gw, h: bs }, { pl, k: 'l', x: x0, y, w: bs, h: bs }, { pl, k: 'r', x: x0 + bs + g, y, w: bs, h: bs }];
-      });
-      // tutti sotto, in una riga
-      let bs = Math.floor(Math.min(76, (cR - cL - 20 - 4 * g) / 6));
-      if (bs >= 44) cands.push({ bs, area: [L, top, R, cB - bs - GAP], btns: row(bs, cB - bs) });
-      // tutti sotto, salto sopra le frecce
-      bs = Math.floor(Math.min(76, (cR - cL - 20 - 2 * g) / 4));
-      if (bs >= 44) cands.push({ bs, area: [L, top, R, cB - 2 * bs - g - GAP], btns: stack(bs) });
-      // ai due lati del campo (in orizzontale), salto sopra le frecce
-      bs = Math.round(clamp(H * 0.16, 48, 72));
-      cands.push({ bs, area: [cL + 2 * bs + g + GAP, top, cR - 2 * bs - g - GAP, B], btns: stack(bs) });
-    }
-    let best = null, bk = 0;
-    for (const c of cands) {
-      const k = fit(...c.area);
-      if (!best || k > bk * 1.01 || (k > bk * 0.99 && (c.bs || 0) > (best.bs || 0))) { best = c; bk = k; }
-    }
-    const [x0, y0, x1, y1] = best.area, k = Math.max(0.05, bk);
+    const top = hudTop(), L = S.l + EDGE, R = W - S.r - EDGE, B = H - S.b - EDGE;
+    const k = Math.max(0.05, Math.min((R - L) / WW, (B - top) / FIELD_H));
     view.k = k;
-    view.ox = x0 + (x1 - x0 - WW * k) / 2;
-    // in verticale il campo sta più vicino ai pulsanti (sopra resta cielo)
-    view.oy = y0 + Math.max(0, (y1 - y0 - FIELD_H * k) * (portrait && touch ? 0.8 : portrait ? 0.45 : 0.5));
-    view.area = best.area;
-    buttons = best.btns;
+    view.ox = L + (R - L - WW * k) / 2;
+    // in verticale il campo sta più in alto: sotto restano joystick e JUMP
+    view.oy = top + Math.max(0, (B - top - FIELD_H * k) * (portrait && touch ? 0.25 : portrait ? 0.45 : 0.5));
+    view.area = [L, top, R, B];
   }
   function worldTransform() {
     const k = view.k;
@@ -690,22 +667,62 @@
   }
   function scene() {
     const B = 4000;
-    ctx.fillStyle = COL.sky; ctx.fillRect(-B, -B, WW + 2 * B, B + 300);
-    disc(660, 80, 30, COL.sun);
+    let gr = ctx.createLinearGradient(0, -160, 0, 300);
+    gr.addColorStop(0, COL.sky); gr.addColorStop(1, COL.sky2);
+    ctx.fillStyle = gr; ctx.fillRect(-B, -B, WW + 2 * B, B + 300);
+    // sole con alone (luna pallida nel tema scuro)
+    const glow = ctx.createRadialGradient(660, 78, 8, 660, 78, 86);
+    glow.addColorStop(0, COL.sun); glow.addColorStop(0.38, COL.sun); glow.addColorStop(1, 'rgba(255,212,90,0)');
+    ctx.globalAlpha = 0.55; ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(660, 78, 86, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+    disc(660, 78, 30, COL.sun);
     ctx.fillStyle = COL.cloud;
-    for (const [x, y, s] of [[150, 70, 1], [420, 120, 0.8], [-120, 150, 0.9], [960, 110, 1]]) {
-      ctx.beginPath(); ctx.ellipse(x, y, 46 * s, 14 * s, 0, 0, Math.PI * 2); ctx.ellipse(x + 22 * s, y - 9 * s, 26 * s, 12 * s, 0, 0, Math.PI * 2); ctx.fill();
+    for (const [x, y, sc] of [[150, 70, 1], [420, 118, 0.8], [-120, 150, 0.9], [960, 108, 1], [250, 160, 0.55]]) {
+      ctx.beginPath(); ctx.ellipse(x, y, 46 * sc, 14 * sc, 0, 0, Math.PI * 2); ctx.ellipse(x + 22 * sc, y - 9 * sc, 26 * sc, 12 * sc, 0, 0, Math.PI * 2); ctx.fill();
     }
-    ctx.fillStyle = COL.sea; ctx.fillRect(-B, 300, WW + 2 * B, GROUND - 300);
-    ctx.fillStyle = COL.foam; ctx.fillRect(-B, GROUND - 22, WW + 2 * B, 5);
-    ctx.fillStyle = COL.sand; ctx.fillRect(-B, GROUND - 16, WW + 2 * B, B);
-    ctx.fillStyle = COL.line; ctx.fillRect(20, GROUND + 2, WW - 40, 3);
+    // mare con gradiente, onde e una barchetta lontana
+    gr = ctx.createLinearGradient(0, 300, 0, GROUND);
+    gr.addColorStop(0, COL.sea2); gr.addColorStop(1, COL.sea);
+    ctx.fillStyle = gr; ctx.fillRect(-B, 300, WW + 2 * B, GROUND - 300);
+    ctx.strokeStyle = COL.foam; ctx.lineWidth = 2; ctx.globalAlpha = 0.5;
+    for (let row = 0; row < 3; row++) {
+      const y = 322 + row * 24, off = REDUCED ? 0 : Math.sin(time * 0.7 + row * 1.7) * 14;
+      ctx.beginPath();
+      for (let x = -80; x < WW + 80; x += 64) { ctx.moveTo(x + off + row * 22, y); ctx.quadraticCurveTo(x + off + row * 22 + 16, y - 5, x + off + row * 22 + 32, y); }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    const bx = 118 + (REDUCED ? 0 : Math.sin(time * 0.35) * 6), by = 336 + (REDUCED ? 0 : Math.sin(time * 0.9) * 2);
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(bx, by - 34); ctx.lineTo(bx, by - 4); ctx.lineTo(bx + 20, by - 4); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#e0483a'; ctx.beginPath(); ctx.moveTo(bx - 3, by - 26); ctx.lineTo(bx - 3, by - 4); ctx.lineTo(bx - 15, by - 4); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = COL.post; ctx.beginPath(); ctx.moveTo(bx - 18, by); ctx.lineTo(bx + 24, by); ctx.lineTo(bx + 16, by + 7); ctx.lineTo(bx - 10, by + 7); ctx.closePath(); ctx.fill();
+    // schiuma sulla battigia e sabbia con gradiente e granelli
+    ctx.fillStyle = COL.foam; ctx.fillRect(-B, GROUND - 24, WW + 2 * B, 6);
+    gr = ctx.createLinearGradient(0, GROUND - 18, 0, GROUND + 130);
+    gr.addColorStop(0, COL.sand); gr.addColorStop(1, COL.sand2);
+    ctx.fillStyle = gr; ctx.fillRect(-B, GROUND - 18, WW + 2 * B, B);
+    ctx.fillStyle = COL.line; ctx.globalAlpha = 0.55;
+    for (let i = 0; i < 90; i++) {
+      const x = ((i * 173) % 1240) - 220, y = GROUND + 8 + ((i * 61) % 86);
+      ctx.fillRect(x, y, 3, 2);
+    }
+    ctx.globalAlpha = 1;
+    // linee del campo sulla sabbia
+    ctx.fillStyle = '#ffffff'; ctx.globalAlpha = 0.85;
+    ctx.fillRect(20, GROUND + 2, WW - 40, 4);
+    ctx.fillRect(20, GROUND + 2, 4, 16); ctx.fillRect(WW - 24, GROUND + 2, 4, 16);
+    ctx.globalAlpha = 1;
   }
   function drawNet() {
-    ctx.fillStyle = COL.post; ctx.fillRect(NETX - 3, NETTOP - 16, 6, GROUND - NETTOP + 20);
-    ctx.fillStyle = COL.mesh; ctx.fillRect(NETX - 5, NETTOP + 6, 10, 66);
-    ctx.fillStyle = COL.tape; ctx.fillRect(NETX - 6, NETTOP - 2, 12, 8);
-    ctx.fillStyle = '#e0483a'; ctx.fillRect(NETX - 2, NETTOP - 40, 4, 24);
+    // rete vista di lato: maglie, nastro bianco, antenna rossa, palo con base
+    ctx.fillStyle = COL.shade; ctx.beginPath(); ctx.ellipse(NETX, GROUND + 4, 22, 5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = COL.post; ctx.fillRect(NETX - 3, NETTOP - 14, 6, GROUND - NETTOP + 18);
+    ctx.fillRect(NETX - 13, GROUND + 1, 26, 5);
+    ctx.strokeStyle = COL.mesh; ctx.lineWidth = 1.4;
+    for (let x = -10; x <= 10; x += 5) { ctx.beginPath(); ctx.moveTo(NETX + x, NETTOP + 6); ctx.lineTo(NETX + x, NETTOP + 78); ctx.stroke(); }
+    for (let y = NETTOP + 6; y <= NETTOP + 78; y += 9) { ctx.beginPath(); ctx.moveTo(NETX - 11, y); ctx.lineTo(NETX + 11, y); ctx.stroke(); }
+    ctx.fillStyle = COL.tape; rr(NETX - 13, NETTOP - 3, 26, 9, 3); ctx.fill();
+    ctx.fillStyle = '#e0483a'; ctx.fillRect(NETX - 2, NETTOP - 44, 4, 28);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(NETX - 2, NETTOP - 30, 4, 7);
   }
   function athlete(p) {
     const c = TEAM[p.side], air = p.y < GROUND - 1;
@@ -720,11 +737,17 @@
     ctx.fillStyle = '#ffffff';
     if (p.side === 0) ctx.fillRect(-14, -62, 28, 5);
     else for (let i = 0; i < 4; i++) ctx.fillRect(-13 + i * 7, -62, 4, 5);
+    ctx.fillStyle = 'rgba(0,0,0,.14)'; rr(2, -76, 12, 32, 6); ctx.fill();
     const up = Math.max(p.arms, air ? 0.8 : 0.25);
     ctx.lineWidth = 7;
-    for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s * 11, -72); ctx.lineTo(s * lerp(20, 12, up), lerp(-50, -104, up)); ctx.stroke(); }
+    for (const s of [-1, 1]) {
+      const hx = s * lerp(20, 12, up), hy = lerp(-50, -104, up);
+      ctx.beginPath(); ctx.moveTo(s * 11, -72); ctx.lineTo(hx, hy); ctx.stroke();
+      disc(hx, hy, 4.5, c.skin);
+    }
     disc(0, -88, 11, c.skin);
     ctx.fillStyle = c.hair; ctx.beginPath(); ctx.arc(0, -91, 11, Math.PI * 1.05, Math.PI * 1.95); ctx.fill();
+    ctx.fillStyle = c.shirt; ctx.fillRect(-11, -96, 22, 5);
     ctx.restore();
   }
   function drawBall(b) {
@@ -746,6 +769,7 @@
   }
 
   function draw() {
+    syncHud();
     layout();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = COL.sky; ctx.fillRect(0, 0, W, H);
@@ -757,86 +781,65 @@
       ctx.fillStyle = COL.line;
       for (const s of G.sand) { ctx.globalAlpha = Math.min(1, s.t * 2); ctx.fillRect(s.x, s.y, 3, 3); }
       ctx.globalAlpha = 1;
-      // tocchi usati dalla squadra che ha la palla
-      if (G.st === 'play' && G.last >= 0) {
-        const cx = G.last ? 600 : 200;
-        for (let i = 0; i < 3; i++) {
-          const x = cx + (i - 1) * 18 * (view.flip ? -1 : 1);
-          disc(x, 30, 6, i < G.touches[G.last] ? TEAM[G.last].shirt : COL.cloud);
-          ctx.strokeStyle = COL.ballLine; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, 30, 6, 0, Math.PI * 2); ctx.stroke();
-        }
-      }
       drawBall(G.ball);
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (state !== 'menu' && G) { hud(); drawButtons(); }
+    if (state !== 'menu' && G) hudMsg();
   }
-  function pill(x, y, w, h) {
-    rr(x, y, w, h, h / 2); ctx.fillStyle = COL.panel; ctx.fill();
-    ctx.strokeStyle = COL.border; ctx.lineWidth = 1; ctx.stroke();
-  }
-  function hud() {
-    const left = view.flip ? 1 : 0, right = 1 - left;
-    const { x, y, w, h, sx, sy, sw } = hudBox;
-    pill(x, y, w, h);
-    ctx.textBaseline = 'middle';
-    disc(x + 18, y + h / 2, 6, TEAM[left].shirt);
-    disc(x + w - 18, y + h / 2, 6, TEAM[right].shirt);
-    ctx.fillStyle = COL.text;
-    ctx.font = '700 13px system-ui, sans-serif';
-    ctx.textAlign = 'left'; ctx.fillText(sideName(left), x + 30, y + h / 2);
-    ctx.textAlign = 'right'; ctx.fillText(sideName(right), x + w - 30, y + h / 2);
-    ctx.font = '900 20px system-ui, sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(G.score[left] + ' – ' + G.score[right], x + w / 2, y + h / 2 + 1);
-    // ping online o regola, accanto o sotto il punteggio
-    ctx.font = '700 12px system-ui, sans-serif'; ctx.fillStyle = COL.muted;
-    let sub = 'First to ' + TARGET + ', win by 2';
-    const ping = mode === 'online' && net && net.rtt;
-    if (ping) sub = 'Ping ' + Math.round(net.rtt) + ' ms · ' + (net.direct ? 'direct' : 'relay');
-    const tw = ctx.measureText(sub).width + (ping ? 30 : 22);
-    const px = sx + (sw - tw) / 2;
-    pill(px, sy, tw, 22);
+  // HUD nel DOM: modalità alto-sinistra, punteggio grande alto-centro,
+  // ping mini basso-sinistra solo online. Niente pillole, niente chip.
+  let hudCache = '';
+  function syncHud() {
+    const inGame = state !== 'menu' && !!G;
+    hudMode.classList.toggle('hidden', !inGame);
+    scoreEl.classList.toggle('hidden', !inGame);
+    btnPause.classList.toggle('hidden', !inGame);
+    const showTc = inGame && showTouch;
+    touchEl.classList.toggle('hidden', !showTc);
+    touchEl.classList.toggle('duo', mode === 'duo');
+    touchEl.classList.toggle('solo', mode !== 'duo');
+    if (showTc) for (const set of tcSets) if (set.pointerId === null) restStick(set);
+    const ping = inGame && mode === 'online' && net && net.rtt;
+    pingEl.classList.toggle('hidden', !ping);
     if (ping) {
       const ms = Math.round(net.rtt);
-      disc(px + 11, sy + 11, 4, ms <= 100 ? '#22a06b' : ms <= 200 ? '#d39b00' : '#e5484d');
+      pingMs.textContent = ms + ' ms';
+      pingEl.className = ms <= 100 ? '' : ms <= 200 ? 'warn' : 'bad';
     }
-    ctx.fillStyle = COL.muted; ctx.fillText(sub, px + tw / 2 + (ping ? 4 : 0), sy + 11.5);
-    // messaggio al centro del campo (non dello schermo)
-    if (G.msgT > 0 && G.msg) {
-      ctx.globalAlpha = clamp(G.msgT * 2, 0, 1);
-      ctx.font = '800 20px system-ui, sans-serif';
-      const cx = view.ox + WW * view.k / 2;
-      const mw = ctx.measureText(G.msg).width + 40, my = view.oy + 150 * view.k;
-      pill(cx - mw / 2, my - 20, mw, 40);
-      ctx.fillStyle = COL.text; ctx.textAlign = 'center'; ctx.fillText(G.msg, cx, my + 1);
-      ctx.globalAlpha = 1;
-    }
-  }
-  function arrowIcon(cx, cy, s, kind) {
-    ctx.beginPath();
-    if (kind === 'l') { ctx.moveTo(cx - s, cy); ctx.lineTo(cx + s * 0.7, cy - s); ctx.lineTo(cx + s * 0.7, cy + s); }
-    else if (kind === 'r') { ctx.moveTo(cx + s, cy); ctx.lineTo(cx - s * 0.7, cy - s); ctx.lineTo(cx - s * 0.7, cy + s); }
-    else { ctx.moveTo(cx, cy - s); ctx.lineTo(cx - s, cy + s * 0.7); ctx.lineTo(cx + s, cy + s * 0.7); }
-    ctx.closePath(); ctx.fill();
-  }
-  function drawButtons() {
-    for (const b of buttons) {
-      const on = state === 'playing' && inp[b.pl][b.k];
-      const team = TEAM[b.pl].shirt;
-      rr(b.x, b.y, b.w, b.h, 16);
-      ctx.fillStyle = on ? team : COL.btn; ctx.fill();          // premuto: colore del giocatore
-      ctx.lineWidth = 3; ctx.strokeStyle = mode === 'duo' ? team : COL.border; ctx.stroke();
-      ctx.fillStyle = on ? '#ffffff' : COL.text;
-      arrowIcon(b.x + b.w / 2, b.y + b.h / 2, Math.min(b.w, b.h) * 0.2, b.k);
-      if (mode === 'duo' && b.k === 'j') {
-        // numero del giocatore sul pulsante del salto (P1 blu a sinistra, P2 rosso a destra)
-        disc(b.x + 15, b.y + 15, 10, TEAM[b.pl].shorts);
-        ctx.fillStyle = '#ffffff'; ctx.font = '800 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(String(b.pl + 1), b.x + 15, b.y + 15.5);
-      }
+    if (!inGame) { hudCache = ''; return; }
+    const left = view.flip ? 1 : 0, right = 1 - left;
+    const modeName = mode === 'cpu' ? 'vs Computer' : mode === 'duo' ? '2 Players' : 'Online';
+    const modeSub = mode === 'cpu' ? LEVELS[level].label + ' · first to 11, win by 2'
+      : mode === 'duo' ? 'Blue vs Red · first to 11, win by 2' : 'First to 11, win by 2';
+    const key = [modeName, modeSub, sideName(left), sideName(right), G.score[left], G.score[right],
+      G.server, G.st, G.last, G.touches[0], G.touches[1]].join('|');
+    if (key === hudCache) return;
+    hudCache = key;
+    hudModeName.textContent = modeName;
+    hudModeSub.textContent = modeSub;
+    sbNameL.textContent = sideName(left);
+    sbNameR.textContent = sideName(right);
+    sbScoreL.textContent = G.score[left];
+    sbScoreR.textContent = G.score[right];
+    sbServe.textContent = G.st === 'serve' ? '● serve: ' + sideName(G.server) : '';
+    for (let i = 0; i < 3; i++) {
+      sbTouchL[i].className = G.last === left && i < G.touches[left] ? 'on' : '';
+      sbTouchR[i].className = G.last === right && i < G.touches[right] ? 'on' : '';
     }
   }
-
+  function hudMsg() {
+    if (!(G.msgT > 0 && G.msg)) return;
+    ctx.globalAlpha = clamp(G.msgT * 2, 0, 1);
+    ctx.font = '800 21px system-ui, sans-serif';
+    const cx = view.ox + WW * view.k / 2;
+    const mw = ctx.measureText(G.msg).width + 44, my = view.oy + 132 * view.k;
+    rr(cx - mw / 2, my - 21, mw, 42, 9);
+    ctx.fillStyle = COL.panel; ctx.fill();
+    ctx.strokeStyle = COL.border; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = COL.text; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(G.msg, cx, my + 1);
+    ctx.globalAlpha = 1;
+  }
   // ── flow & overlays ──────────────────────────────
   function startLocal(m, lv) {
     leaveOnline();
@@ -848,7 +851,7 @@
   }
   function finish(who) {
     state = 'over';
-    keys = {}; pointers.clear();
+    keys = {}; resetTouch();
     const me = mySide();
     let title, text = G.score[me] + ' – ' + G.score[1 - me];
     if (mode === 'duo') text = 'Blue ' + G.score[0] + ' – ' + G.score[1] + ' Red';
@@ -899,7 +902,7 @@
   function pause() {
     if (state !== 'playing') return;
     state = 'paused';
-    keys = {}; pointers.clear();
+    keys = {}; resetTouch();
     if (mode === 'online') {
       showActions('Online match', 'The match keeps running while this is open.', 'Back to the court', resume, 'Leave match', () => { leaveOnline(); openMenu(); });
     } else {
@@ -920,17 +923,60 @@
   }
 
   // ── input events ──────────────────────────────────
+  // joystick flottante: nasce dove appoggia il dito nella zona del giocatore,
+  // trascinare sinistra/destra muove con velocità proporzionale, rilascio ferma.
+  // JUMP è un pulsante tondo separato: multitouch joystick+JUMP insieme.
+  function plOfSet(set) { return mode === 'duo' ? tcSets.indexOf(set) : mySide(); }
+  for (const set of tcSets) {
+    set.zone.addEventListener('pointerdown', e => {
+      audio();
+      if (e.pointerType !== 'mouse' && !showTouch) showTouch = true;
+      if (state !== 'playing' || set.pointerId !== null) return;
+      e.preventDefault();
+      try { set.zone.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      set.pointerId = e.pointerId;
+      const R = 48;
+      set.cx = clamp(e.clientX, R + 6, W - R - 6);
+      set.cy = clamp(e.clientY, R + 6, H - R - 6);
+      set.stick.style.left = set.cx + 'px'; set.stick.style.top = set.cy + 'px';
+      set.stick.classList.add('active');
+      set.knob.style.transform = 'translate(-50%,-50%)';
+    });
+    set.zone.addEventListener('pointermove', e => {
+      if (e.pointerId !== set.pointerId) return;
+      const dx = clamp(e.clientX - set.cx, -34, 34);
+      set.knob.style.transform = 'translate(calc(-50% + ' + dx + 'px),-50%)';
+      const a = dx / 34;
+      touchState[plOfSet(set)].axis = Math.abs(a) < 0.12 ? 0 : a;
+    });
+    const endStick = e => {
+      if (e.pointerId !== set.pointerId) return;
+      set.pointerId = null;
+      touchState[plOfSet(set)].axis = 0;
+      set.stick.classList.remove('active');
+      restStick(set);
+    };
+    set.zone.addEventListener('pointerup', endStick);
+    set.zone.addEventListener('pointercancel', endStick);
+    const jumpOn = e => {
+      audio();
+      if (e.pointerType !== 'mouse' && !showTouch) showTouch = true;
+      if (state !== 'playing') return;
+      e.preventDefault();
+      try { set.jumpBtn.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      touchState[plOfSet(set)].jump = true;
+      set.jumpBtn.classList.add('on');
+    };
+    const jumpOff = () => { touchState[plOfSet(set)].jump = false; set.jumpBtn.classList.remove('on'); };
+    set.jumpBtn.addEventListener('pointerdown', jumpOn);
+    set.jumpBtn.addEventListener('pointerup', jumpOff);
+    set.jumpBtn.addEventListener('pointercancel', jumpOff);
+    set.jumpBtn.addEventListener('contextmenu', e => e.preventDefault());
+  }
   canvas.addEventListener('pointerdown', e => {
     audio();
-    if (e.pointerType !== 'mouse' && !showTouch) { showTouch = true; }
-    if (state !== 'playing') return;
-    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (e.pointerType !== 'mouse' && !showTouch) showTouch = true;
   });
-  canvas.addEventListener('pointermove', e => { if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
-  const up = e => { pointers.delete(e.pointerId); };
-  canvas.addEventListener('pointerup', up);
-  canvas.addEventListener('pointercancel', up);
   canvas.addEventListener('contextmenu', e => e.preventDefault());
 
   const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'KeyA', 'KeyD', 'KeyW', 'Enter'];
@@ -938,6 +984,7 @@
     if (document.querySelector('.ppl')) return; // lobby online aperta
     const onButton = e.target && e.target.tagName === 'BUTTON';
     if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
+      if (e.code === 'Escape' && fsElement()) return; // Esc esce dal fullscreen, niente pausa
       e.preventDefault();
       if (state === 'playing') pause(); else if (state === 'paused') resume();
       return;
@@ -963,9 +1010,33 @@
   });
   press(ovPrimary, () => ovActions.primary && ovActions.primary());
   press(ovSecondary, () => ovActions.secondary && ovActions.secondary());
+  // ── fullscreen: pulsante rosso dentro il gioco, anche in menu ──
+  // Safari iPhone non ha il fullscreen degli elementi: pulsante nascosto.
+  // Se la richiesta viene rifiutata (iframe senza allowfullscreen) si nasconde.
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function fsSupported() {
+    const el = document.documentElement;
+    return !!((document.fullscreenEnabled || document.webkitFullscreenEnabled) &&
+              (el.requestFullscreen || el.webkitRequestFullscreen));
+  }
+  function syncFs() { btnFs.setAttribute('aria-label', fsElement() ? 'Exit fullscreen' : 'Enter fullscreen'); }
+  if (!fsSupported()) btnFs.classList.add('hidden');
+  document.addEventListener('fullscreenchange', syncFs);
+  document.addEventListener('webkitfullscreenchange', syncFs);
+  press(btnFs, () => {
+    try {
+      let pr;
+      if (fsElement()) pr = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen();
+      else {
+        const el = document.documentElement;
+        pr = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen();
+      }
+      if (pr && pr.catch) pr.catch(() => btnFs.classList.add('hidden'));
+    } catch (err) { btnFs.classList.add('hidden'); }
+  });
   press(btnPause, () => { if (state === 'playing') pause(); else if (state === 'paused') resume(); });
   press(btnSound, () => setSound(!soundOn));
-  for (const b of [btnPause, btnSound]) b.addEventListener('pointerdown', e => e.stopPropagation());
+  for (const b of [btnPause, btnSound, btnFs]) b.addEventListener('pointerdown', e => e.stopPropagation());
 
   let awayTimer = 0;
   document.addEventListener('visibilitychange', () => {
